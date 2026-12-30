@@ -1,0 +1,6 @@
+N,boundary_label_1,boundary_label_2,boundary_label_3,boundary_label_4,boundary_label_5,boundary_label_6,boundary_triangles,hmax,mesh_bytes,mesh_file,nangular,nradial_inner,nradial_outer,tetrahedra,time_slabs,vertices
+3,18,18,18,18,108,108,288,0.4993407429028198,31283,/mnt/data/Ex3_Example43/mesh/Ex3_Example43_mesh_N3.mesh,12,2,3,972,3,244
+4,32,32,32,32,176,176,480,0.38502310848364574,60658,/mnt/data/Ex3_Example43/mesh/Ex3_Example43_mesh_N4.mesh,16,2,4,2112,4,485
+5,50,50,50,50,300,300,800,0.3130215398879379,141784,/mnt/data/Ex3_Example43/mesh/Ex3_Example43_mesh_N5.mesh,20,3,5,4500,5,966
+6,72,72,72,72,408,408,1104,0.2635430002080038,232347,/mnt/data/Ex3_Example43/mesh/Ex3_Example43_mesh_N6.mesh,24,3,6,7344,6,1519
+8,128,128,128,128,736,736,1984,0.2011927325352485,544624,/mnt/data/Ex3_Example43/mesh/Ex3_Example43_mesh_N8.mesh,32,4,8,17664,8,3465
