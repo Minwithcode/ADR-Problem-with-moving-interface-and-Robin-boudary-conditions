@@ -1,0 +1,172 @@
+load "msh3"
+
+
+real Xmin = 0;
+real Xmax = 1;
+real Tmin = 0;
+real Tmax = 1;
+
+int N;
+real h;
+
+int GridStart = 2;
+int GridEnd = 8;      
+
+real A1 = 0.5;
+real A2 = 1.0;
+real B = 0.5;
+real d1 = 1.0;
+real d2 = 0.5;
+real alpha = 1.0;
+real velocity = 0.1;
+real s0 = 0.4;
+
+func s = s0 + velocity*y;
+
+func uExact = (x - s)^2 * sin(pi*x) * cos(pi*y);
+func uExactT = -2*velocity*(x - s)*sin(pi*x)*cos(pi*y)
+               - pi*(x - s)^2*sin(pi*x)*sin(pi*y);
+func uExactX = (2*(x - s)*sin(pi*x)
+               + pi*(x - s)^2*cos(pi*x))*cos(pi*y);
+func uExactXX = (2*sin(pi*x)
+                + 4*pi*(x - s)*cos(pi*x)
+                - pi^2*(x - s)^2*sin(pi*x))*cos(pi*y);
+
+func uExact0 = (x - s0)^2 * sin(pi*x);
+
+func f1 = uExactT + B*uExactX - A1*uExactXX + d1*uExact;
+func f2 = uExactT + B*uExactX - A2*uExactXX + d2*uExact;
+
+func gRight = A2*uExactX + alpha*uExact;
+
+int RobinLabel = 2;       // x=1
+int DirichletLabel = 4;   // x=0
+int InitialLabel = 3;     // t=0
+
+string outputDir = "Results/Example1_P2/";
+
+ofstream fout(outputDir + "Ex1_P2_FreeFEM_RESULTS.csv");
+fout.precision(16);
+fout << "N,Ndof,Nv,Nt,h," << "L2Error,H1SpaceError,EnergyError," << "EOC_L2,EOC_H1Space,EOC_Energy" << endl;
+real hPrev;
+real errL2Prev;
+real errH1Prev;
+real errEnergyPrev;
+
+mesh ThL;
+mesh ThR;
+mesh Th;
+
+for (int i = GridStart; i <= GridEnd; i++) {
+    N = 2^i;
+
+    ThL = square(N, N, [Xmin + (s-Xmin)*x, Tmin + (Tmax-Tmin)*y], region=1);
+    ThR = square(N, N, [s + (Xmax-s)*x, Tmin + (Tmax-Tmin)*y], region=2);
+
+    int[int] labelsL = [1,InitialLabel, 2,0, 3,0, 4,DirichletLabel];
+    int[int] labelsR = [1,InitialLabel, 2,RobinLabel, 3,0, 4,0];
+    ThL = change(ThL, label=labelsL);
+    ThR = change(ThR, label=labelsR);
+    Th = ThL + ThR;
+
+    h = Th.hmax;
+
+    fespace Vh(Th, P2);
+    int Ndof = Vh.ndof;
+    cout << "N = " << N << ", Ndof = " << Ndof
+         << ", Nv = " << Th.nv << ", Nt = " << Th.nt
+         << ", hmax = " << h << endl;
+
+    real RobinLength = int1d(Th, RobinLabel)(1.0);
+    real DirichletLength = int1d(Th, DirichletLabel)(1.0);
+    real InitialLength = int1d(Th, InitialLabel)(1.0);
+    real areaQ1 = int2d(Th, 1)(1.0);
+    real areaQ2 = int2d(Th, 2)(1.0);
+    cout << "Boundary measures: Robin=" << RobinLength
+         << ", Dirichlet=" << DirichletLength
+         << ", Initial=" << InitialLength << endl;
+    cout << "Space-time areas: |Q1,h|=" << areaQ1
+         << ", |Q2,h|=" << areaQ2 << endl;
+
+    Vh u0h = uExact0;
+
+    varf aPDE(u,v) =
+          int2d(Th, 1, qforder=5)(dy(u)*v + A1*dx(u)*dx(v) + B*dx(u)*v + d1*u*v)
+        + int2d(Th, 2, qforder=5)(dy(u)*v + A2*dx(u)*dx(v) + B*dx(u)*v + d2*u*v)
+        + int1d(Th, RobinLabel, qforder=5)(alpha*u*v)
+        + on(DirichletLabel, InitialLabel, u=0);
+
+    varf lPDE(u,v) =
+          int2d(Th, 1, qforder=5)(f1*v)
+        + int2d(Th, 2, qforder=5)(f2*v)
+        + int1d(Th, RobinLabel, qforder=5)(gRight*v)
+        - int2d(Th, 1, qforder=5)(dy(u0h)*v + A1*dx(u0h)*dx(v)
+                                  + B*dx(u0h)*v + d1*u0h*v)
+        - int2d(Th, 2, qforder=5)(dy(u0h)*v + A2*dx(u0h)*dx(v)
+                                  + B*dx(u0h)*v + d2*u0h*v)
+        - int1d(Th, RobinLabel, qforder=5)(alpha*u0h*v);
+
+    matrix A = aPDE(Vh, Vh);
+    real[int] b = lPDE(0, Vh);
+
+    Vh utildeH;
+    set(A, solver=UMFPACK);
+    utildeH[] = A^-1 * b;
+
+    Vh uH = utildeH + u0h;
+
+    real errL2 = sqrt(
+          int2d(Th, 1, qforder=5)((uH-uExact)^2)
+        + int2d(Th, 2, qforder=5)((uH-uExact)^2));
+
+    real errH1 = sqrt(errL2^2
+        + int2d(Th, 1, qforder=5)((dx(uH)-uExactX)^2)
+        + int2d(Th, 2, qforder=5)((dx(uH)-uExactX)^2));
+
+    real errEnergy = sqrt(
+          int2d(Th, 1, qforder=5)(A1*(dx(uH)-uExactX)^2)
+        + int2d(Th, 2, qforder=5)(A2*(dx(uH)-uExactX)^2));
+
+    real eocL2 = 0;
+    real eocH1 = 0;
+    real eocEnergy = 0;
+    if (i > GridStart) {
+        eocL2 = log(errL2Prev/errL2) / log(hPrev/h);
+        eocH1 = log(errH1Prev/errH1) / log(hPrev/h);
+        eocEnergy = log(errEnergyPrev/errEnergy) / log(hPrev/h);
+    }
+
+    fout << N << "," << Ndof << "," << Th.nv << "," << Th.nt << "," << h << ","
+         << errL2 << "," << errH1 << "," << errEnergy << ","
+         << eocL2 << "," << eocH1 << "," << eocEnergy << endl;
+
+    hPrev = h;
+    errL2Prev = errL2;
+    errH1Prev = errH1;
+    errEnergyPrev = errEnergy;
+
+
+    if (i == GridEnd) {
+        Vh Xcoord = x, Tcoord = y, UexactNode = uExact;
+        real[int] xv = Xcoord[], tv = Tcoord[];
+        real[int] uhv = uH[], uev = UexactNode[];
+
+        string solname = outputDir + "Ex1_solution_N" + N + ".dat";
+        ofstream fsol(solname);
+        fsol << "x,t,u_h,u_exact,abs_error" << endl;
+        for (int j = 0; j < Th.nv; j++) {
+            fsol << xv[j] << "," << tv[j] << "," << uhv[j] << ","
+                 << uev[j] << "," << abs(uhv[j]-uev[j]) << endl;
+        }
+
+        string meshname = outputDir + "Ex1_mesh_N" + N + ".eps";
+        string solps = outputDir + "Ex1_solution_N" + N + ".eps";
+        string meshfile = outputDir + "Ex1_mesh_N" + N + ".msh";
+        savemesh(Th, meshfile);
+        plot(Th, wait=false, ps=meshname);
+        plot(uH, fill=1, value=1, wait=false, ps=solps);
+    }
+}
+
+cout << "Finished Example 1." << endl;
+cout << "All outputs are saved in: " << outputDir << endl;

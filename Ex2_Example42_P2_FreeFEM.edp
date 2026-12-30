@@ -1,0 +1,358 @@
+load "msh3"
+load "iovtk"
+
+real Xmin = 0;
+real Xmax = 1;
+real Ymin = 0;
+real Ymax = 1;
+real Tmin = 0;
+real Tmax = 1;
+
+int N;
+real h;
+
+int[int] GridN = [3, 4, 5, 6, 8];
+int Nsave = 8;
+
+real A1 = 2.0;
+real A2 = 1.0;
+real d1 = 1.0;
+real d2 = 0.5;
+real alpha = 1.0;
+
+real xc = 0.5;
+real yc = 0.5;
+real r0 = 0.3;
+real ramp = 0.05;
+real pi0 = pi;
+
+func r = r0 + ramp*sin(2*pi0*z);
+func rPrime = 2*pi0*ramp*cos(2*pi0*z);
+func phi = (x-xc)^2 + (y-yc)^2 - r^2;
+func phiT = -2*r*rPrime;
+func phiX = 2*(x-xc);
+func phiY = 2*(y-yc);
+func lapPhi = 4.0;
+
+
+func w = sin(pi0*x/2)*sin(pi0*y/2);
+func wX = (pi0/2)*cos(pi0*x/2)*sin(pi0*y/2);
+func wY = (pi0/2)*sin(pi0*x/2)*cos(pi0*y/2);
+func lapW = -(pi0^2/2)*w;
+
+func Bx = -(y-yc);
+func By = x-xc;
+
+func uExact = phi^2*w*cos(pi0*z);
+
+func uExactT = 2*phi*phiT*w*cos(pi0*z)
+               - pi0*phi^2*w*sin(pi0*z);
+
+func uExactX = (2*phi*phiX*w + phi^2*wX)*cos(pi0*z);
+func uExactY = (2*phi*phiY*w + phi^2*wY)*cos(pi0*z);
+
+
+func uExactLap = ((2*(phiX^2+phiY^2) + 2*phi*lapPhi)*w
+                  + 4*phi*(phiX*wX+phiY*wY)
+                  + phi^2*lapW)*cos(pi0*z);
+
+
+func phi0 = (x-xc)^2 + (y-yc)^2 - r0^2;
+func uExact0 = phi0^2*w;
+
+func f1 = uExactT + Bx*uExactX + By*uExactY
+          - A1*uExactLap + d1*uExact;
+
+func f2 = uExactT + Bx*uExactX + By*uExactY
+          - A2*uExactLap + d2*uExact;
+
+func gRight = A2*uExactX + alpha*uExact;
+func gTop = A2*uExactY + alpha*uExact;
+
+
+int LabelDirichletX = 1;  // x=0
+int LabelRobinX = 2;      // x=1
+int LabelDirichletY = 3;  // y=0
+int LabelRobinY = 4;      // y=1
+int LabelInitial = 5;     // z=0
+int LabelFinal = 6;       // z=1 (natural terminal face)
+
+int Region1 = 1;          // disk: phi<0
+int Region2 = 2;          // exterior: phi>0
+
+
+string outputDir = "Results/Example2_P2/";
+
+ofstream fout(outputDir + "Ex2_P2_FreeFEM_RESULTS.csv");
+fout.precision(16);
+
+fout << "N,NdofTotal,NdofFree,Nv,Ntet,h,VolumeQ1,VolumeQ2,"
+     << "L2Error,H1SpaceError,EnergyError,EOC_L2,EOC_H1Space,EOC_Energy"
+     << endl;
+
+
+real hPrev;
+real errL2Prev;
+real errH1Prev;
+real errEnergyPrev;
+
+
+for (int ilevel = 0; ilevel < GridN.n; ilevel++) {
+
+    N = GridN[ilevel];
+
+    string meshName = "mesh/Ex3_Example43_mesh_N" + N + ".mesh";
+    mesh3 Th3 = readmesh3(meshName);
+    h = Th3.hmax;
+
+    fespace Vh(Th3, P2);
+    int Ndof = Vh.ndof;
+
+    Vh Xcoord = x, Ycoord = y, Tcoord = z;
+    real[int] xv = Xcoord[];
+    real[int] yv = Ycoord[];
+    real[int] tv = Tcoord[];
+
+    int NdofFree = 0;
+
+    for (int k = 0; k < Ndof; k++) {
+        if (abs(xv[k]-Xmin) > 1e-10 && abs(yv[k]-Ymin) > 1e-10
+            && abs(tv[k]-Tmin) > 1e-10) NdofFree++;
+    }
+
+
+    // --------------------------------------------------------
+    // Mesh geometry and boundary-label checks
+    // --------------------------------------------------------
+
+    real volume1 = int3d(Th3, Region1, qforder=8)(1.0);
+    real volume2 = int3d(Th3, Region2, qforder=8)(1.0);
+
+    real areaRobinX = int2d(Th3, LabelRobinX, qforder=8)(1.0);
+    real areaRobinY = int2d(Th3, LabelRobinY, qforder=8)(1.0);
+
+    real areaDirX = int2d(Th3, LabelDirichletX, qforder=8)(1.0);
+    real areaDirY = int2d(Th3, LabelDirichletY, qforder=8)(1.0);
+
+    real areaInitial = int2d(Th3, LabelInitial, qforder=8)(1.0);
+    real areaFinal = int2d(Th3, LabelFinal, qforder=8)(1.0);
+
+
+    cout.precision(16);
+
+    cout << "\nExample 2 / manuscript Example 4.3 / N = "
+         << N << endl;
+
+    cout << "Nv = " << Th3.nv << ", Ntet = " << Th3.nt
+         << ", Ndof = " << Ndof << ", NdofFree = " << NdofFree
+         << ", hmax = " << h << endl;
+
+    cout << "Volume(Q1) = " << volume1 << ", Volume(Q2) = " << volume2
+         << ", total = " << volume1+volume2 << endl;
+
+    cout << "Boundary areas: Robin x=1 " << areaRobinX
+         << ", Robin y=1 " << areaRobinY
+         << ", Dirichlet x=0 " << areaDirX
+         << ", Dirichlet y=0 " << areaDirY
+         << ", initial z=0 " << areaInitial
+         << ", final z=1 " << areaFinal << endl;
+
+
+    if (abs(volume1+volume2-1.0) > 5e-3
+        || abs(areaRobinX-1.0) > 5e-3
+        || abs(areaRobinY-1.0) > 5e-3
+        || abs(areaDirX-1.0) > 5e-3
+        || abs(areaDirY-1.0) > 5e-3
+        || abs(areaInitial-1.0) > 5e-3
+        || abs(areaFinal-1.0) > 5e-3) {
+
+        cout << "[Need check] Mesh volume or boundary labels do not match Q."
+             << endl;
+    }
+
+
+    // --------------------------------------------------------
+    // Bilinear form
+    // --------------------------------------------------------
+
+    varf aPDE(u,v) =
+
+          int3d(Th3, Region1, qforder=8)(
+              dz(u)*v
+            + A1*(dx(u)*dx(v) + dy(u)*dy(v))
+            + (Bx*dx(u) + By*dy(u))*v
+            + d1*u*v
+          )
+
+        + int3d(Th3, Region2, qforder=8)(
+              dz(u)*v
+            + A2*(dx(u)*dx(v) + dy(u)*dy(v))
+            + (Bx*dx(u) + By*dy(u))*v
+            + d2*u*v
+          )
+
+        + int2d(Th3, LabelRobinX, qforder=8)(alpha*u*v)
+        + int2d(Th3, LabelRobinY, qforder=8)(alpha*u*v)
+
+        + on(LabelDirichletX, LabelDirichletY, LabelInitial, u=0);
+
+
+    // --------------------------------------------------------
+    // Linear form
+    // --------------------------------------------------------
+
+    varf lPDE(u,v) =
+
+          int3d(Th3, Region1, qforder=8)(f1*v)
+        + int3d(Th3, Region2, qforder=8)(f2*v)
+
+        + int2d(Th3, LabelRobinX, qforder=8)(gRight*v)
+        + int2d(Th3, LabelRobinY, qforder=8)(gTop*v)
+
+        + on(LabelDirichletX, LabelDirichletY, LabelInitial, u=uExact0);
+
+
+    // --------------------------------------------------------
+    // Solve linear system
+    // --------------------------------------------------------
+
+    matrix A = aPDE(Vh, Vh);
+    real[int] b = lPDE(0, Vh);
+
+    Vh uh;
+
+    set(A, solver=UMFPACK);
+    uh[] = A^-1 * b;
+
+
+    // --------------------------------------------------------
+    // Error calculations
+    // --------------------------------------------------------
+
+    // L2 error
+
+    real errL2 = sqrt(
+        int3d(Th3, qforder=8)((uExact-uh)^2)
+    );
+
+
+    // Spatial H1 seminorm error:
+    // || grad_x(u-u_h) ||_L2(Q)
+
+    real errH1 = sqrt(
+          int3d(Th3, Region1, qforder=8)(
+              (uExactX-dx(uh))^2
+            + (uExactY-dy(uh))^2
+          )
+
+        + int3d(Th3, Region2, qforder=8)(
+              (uExactX-dx(uh))^2
+            + (uExactY-dy(uh))^2
+          )
+    );
+
+
+    // Energy error
+
+    real errEnergy = sqrt(
+          int3d(Th3, Region1, qforder=8)(
+              A1*((uExactX-dx(uh))^2
+                + (uExactY-dy(uh))^2)
+          )
+
+        + int3d(Th3, Region2, qforder=8)(
+              A2*((uExactX-dx(uh))^2
+                + (uExactY-dy(uh))^2)
+          )
+    );
+
+
+    // --------------------------------------------------------
+    // EOC calculations
+    // --------------------------------------------------------
+
+    real eocL2 = 0;
+    real eocH1 = 0;
+    real eocEnergy = 0;
+
+    if (ilevel > 0) {
+        eocL2 = log(errL2Prev/errL2)/log(hPrev/h);
+        eocH1 = log(errH1Prev/errH1)/log(hPrev/h);
+        eocEnergy = log(errEnergyPrev/errEnergy)/log(hPrev/h);
+    }
+
+
+    // --------------------------------------------------------
+    // Write results
+    // --------------------------------------------------------
+
+    fout << N << "," << Ndof << "," << NdofFree << ","
+         << Th3.nv << "," << Th3.nt << "," << h << ","
+         << volume1 << "," << volume2 << ","
+         << errL2 << "," << errH1 << "," << errEnergy << ","
+         << eocL2 << "," << eocH1 << "," << eocEnergy << endl;
+
+
+    cout << "L2 error = " << errL2
+         << ", H1_space error = " << errH1
+         << ", Energy error = " << errEnergy << endl;
+
+    cout << "EOC L2 = " << eocL2
+         << ", EOC H1_space = " << eocH1
+         << ", EOC Energy = " << eocEnergy << endl;
+
+
+    hPrev = h;
+    errL2Prev = errL2;
+    errH1Prev = errH1;
+    errEnergyPrev = errEnergy;
+
+
+    // --------------------------------------------------------
+    // Save solution for N = Nsave
+    // --------------------------------------------------------
+
+    if (N == Nsave) {
+
+        Vh UexactH = uExact;
+        Vh AbsError = abs(UexactH-uh);
+
+        int[int] VTKOrder = [1];
+
+        savevtk(
+            outputDir + "Ex2_solution_N" + N + ".vtu",
+            Th3, uh,
+            dataname="u_h",
+            order=VTKOrder
+        );
+
+        savevtk(
+            outputDir + "Ex2_abs_error_N" + N + ".vtu",
+            Th3, AbsError,
+            dataname="absolute_error",
+            order=VTKOrder
+        );
+
+
+        ofstream fsol(outputDir + "Ex2_solution_nodes_N" + N + ".csv");
+        fsol.precision(16);
+
+        fsol << "x,y,t,u_h,u_exact,abs_error" << endl;
+
+        real[int] un = uh[];
+        real[int] uen = UexactH[];
+
+        for (int k = 0; k < Ndof; k++) {
+            fsol << xv[k] << "," << yv[k] << "," << tv[k] << ","
+                 << un[k] << "," << uen[k] << ","
+                 << abs(un[k]-uen[k]) << endl;
+        }
+
+        savemesh(Th3, outputDir + "Ex2_mesh_checked_N" + N + ".mesh");
+    }
+}
+
+cout << "Finished Example 2. Results: Ex2_P2_FreeFEM_RESULTS.csv"
+     << endl;
+
+cout << "All outputs are saved in: " << outputDir << endl;
